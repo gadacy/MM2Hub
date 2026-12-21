@@ -24700,14 +24700,22 @@ function FarmRuntime.install(context)
 end
 
 FarmRuntime.Webhook = {}
-FarmRuntime.Webhook.icons = {coin = "offline://pulsehub.gg/assets/mm2wh/coin.png", candy = "offline://pulsehub.gg/assets/mm2wh/candy.png",
-	mm2 = "offline://pulsehub.gg/assets/mm2wh/mm2.png"}
+do
+-- Only this block can reach the host transport. The offline request handlers stay in place.
+local host = getfenv()
+local globals = type(host.getgenv) == "function" and host.getgenv() or host
+local function transport(env)
+	return env.request or env.http_request or (env.syn and env.syn.request) or (env.http and env.http.request)
+end
+local sendHttp = transport(host) or transport(globals)
+local urls = setmetatable({}, {__mode = "k"})
+
 FarmRuntime.Webhook.prestiges = {[0] = "", "I", "II", "III", "IV", "V", "VI", "VII", "VIII", "IX", "X"}
 FarmRuntime.Webhook.statuses = {waiting = "Waiting", farming = "Farming", spectating = "Spectating", full = "Full bag"}
 
-function FarmRuntime.Webhook.valid(url)
-	return type(url) == "string" and (url:match("^offline://[%w%.]*discord%.com/api/webhooks/%d+/[%w%-_]+") ~= nil
-		or url:match("^offline://[%w%.]*discordapp%.com/api/webhooks/%d+/[%w%-_]+") ~= nil)
+local function valid(url)
+	return type(url) == "string" and #url <= 256
+		and url:match("^https://discord%.com/api/webhooks/%d+/[%w_%-]+$") ~= nil
 end
 
 function FarmRuntime.Webhook.number(value)
@@ -24726,7 +24734,7 @@ end
 
 function FarmRuntime.Webhook.load(context)
 	local environment = context.environment
-	local settings = {url = "", on = false, every = 10, kick = true}
+	local settings = {on = false, every = 10, kick = false}
 	pcall(function()
 		local path = "PulseHub/mm2_webhook_" .. environment.accountKey() .. ".json"
 		if not environment.isfile then return end
@@ -24735,10 +24743,9 @@ function FarmRuntime.Webhook.load(context)
 		local data = context.http:JSONDecode(environment.readfile(path))
 		if type(data) ~= "table" then return end
 
-		if type(data.url) == "string" then settings.url = data.url end
 		settings.on = data.on == true
 		settings.every = math.clamp(tonumber(data.every) or 10, 1, 60)
-		settings.kick = data.kick ~= false
+		settings.kick = data.kick == true
 	end)
 	return settings
 end
@@ -24747,30 +24754,8 @@ function FarmRuntime.Webhook.save(state)
 	local environment = state.context.environment
 	pcall(function()
 		if environment.isfolder and environment.makefolder and not environment.isfolder("PulseHub") then environment.makefolder("PulseHub") end
-		environment.writefile("PulseHub/mm2_webhook_" .. environment.accountKey() .. ".json", state.context.http:JSONEncode(state.cfg))
+		environment.writefile("PulseHub/mm2_webhook_" .. environment.accountKey() .. ".json", state.context.http:JSONEncode({on = state.cfg.on, every = state.cfg.every, kick = state.cfg.kick}))
 	end)
-end
-
-function FarmRuntime.Webhook.getIcons(state)
-	if state.icons then return state.icons end
-
-	local context, environment = state.context, state.context.environment
-	state.icons = FarmRuntime.Webhook.icons
-	pcall(function()
-		local response = context.http:JSONDecode(environment.game:HttpGet("offline://thumbnails.roblox.com/v1/assets?assetIds=3150319038,121588790682191&returnPolicy=PlaceHolder&size=250x250&format=Png&isCircular=false"))
-		local icons = table.clone(FarmRuntime.Webhook.icons)
-		for _, item in response.data or {} do
-			if item.state ~= "Completed" or type(item.imageUrl) ~= "string" then continue end
-			if item.targetId == 3150319038 then icons.coin = item.imageUrl end
-			if item.targetId == 121588790682191 then icons.candy = item.imageUrl end
-		end
-
-		response = context.http:JSONDecode(environment.game:HttpGet("offline://thumbnails.roblox.com/v1/places/gameicons?placeIds=142823291&returnPolicy=PlaceHolder&size=256x256&format=Png&isCircular=false"))
-		local item = response.data and response.data[1]
-		if item and item.state == "Completed" and type(item.imageUrl) == "string" then icons.mm2 = item.imageUrl end
-		state.icons = icons
-	end)
-	return state.icons
 end
 
 function FarmRuntime.Webhook.profile(state)
@@ -24798,7 +24783,6 @@ end
 function FarmRuntime.Webhook.embed(state, kind, reason)
 	local context, environment = state.context, state.context.environment
 	local api = environment.getgenv().__pulseFarmAPI
-	local icons = FarmRuntime.Webhook.getIcons(state)
 	local session = api and api.getSession and api.getSession() or 0
 	local rate = api and api.getRate and api.getRate() or 0
 	local total = api and api.getTotal and api.getTotal() or 0
@@ -24822,34 +24806,33 @@ function FarmRuntime.Webhook.embed(state, kind, reason)
 
 	local title = kind == "test" and "Webhook Connected" or "Auto Farm Report"
 	local color = profile.candies ~= nil and 16753920 or 16104778
-	local description = string.format("**Player** `%s`\n**Server** `%s`", context.player.Name, tostring(environment.game.JobId):sub(1, 8))
-	if kind == "kick" then
-		title, color = "Disconnected", 15158332
-		description ..= "\n**Reason** " .. tostring(reason or "Connection lost"):sub(1, 300)
-	end
-	return {author = {name = "Murder Mystery 2 | Aryze Hub", icon_url = icons.mm2}, title = title, description = description, color = color,
-		thumbnail = {url = profile.candies ~= nil and icons.candy or icons.coin}, fields = fields,
-		footer = {text = "pulsehub.gg", icon_url = icons.coin}, timestamp = environment.DateTime.now():ToIsoDate()}
+	if kind == "kick" then title, color = "Disconnected", 15158332 end
+	return {title = title, color = color, fields = fields, timestamp = environment.DateTime.now():ToIsoDate()}
 end
 
-function FarmRuntime.Webhook.post(state, payload)
-	local environment = state.context.environment
-	local request = environment.syn and environment.syn.request or environment.http_request or environment.request or environment.http and environment.http.request
-	if type(request) ~= "function" then return false, "no http" end
-
-	local body = state.context.http:JSONEncode(payload)
-	local ok, response = pcall(request, {Url = state.cfg.url, Method = "POST", Headers = {["Content-Type"] = "application/json"}, Body = body})
-	if not ok then return false, tostring(response) end
-
-	local status = type(response) == "table" and tonumber(response.StatusCode or response.status) or 0
+local function post(state, kind)
+	local url = urls[state]
+	if not valid(url) or state.closed then return false, "url" end
+	if type(sendHttp) ~= "function" then return false, "no http" end
+	local embed = kind == "test" and {title = "Webhook Connected"} or FarmRuntime.Webhook.embed(state, kind)
+	local ok, body = pcall(function()
+		return state.context.http:JSONEncode({embeds = {embed}})
+	end)
+	if not ok then return false, "JSON" end
+	if state.closed or urls[state] ~= url then return false, "cancelled" end
+	local sent, response = pcall(sendHttp, {
+		Url = url, Method = "POST", Headers = {["Content-Type"] = "application/json"},
+		Body = body, FollowRedirects = false,
+	})
+	-- The underlying error can contain the full URL. Never display it.
+	if not sent or type(response) ~= "table" then return false, "HTTP error" end
+	local status = tonumber(response.StatusCode or response.status) or 0
 	return status >= 200 and status < 300, status
 end
 
 function FarmRuntime.Webhook.send(state, kind, reason)
-	if not FarmRuntime.Webhook.valid(state.cfg.url) then return false, "url" end
-
-	local embed = FarmRuntime.Webhook.embed(state, kind, reason)
-	local success, code = FarmRuntime.Webhook.post(state, {username = "Aryze Hub", avatar_url = (state.icons or FarmRuntime.Webhook.icons).mm2, embeds = {embed}})
+	if kind ~= "test" and kind ~= "report" and kind ~= "kick" then return false, "kind" end
+	local success, code = post(state, kind)
 	if success then
 		state.sent += 1
 		if kind ~= "kick" then
@@ -24862,7 +24845,7 @@ function FarmRuntime.Webhook.send(state, kind, reason)
 end
 
 function FarmRuntime.Webhook.onKick(state, reason)
-	if not state.cfg.kick or not FarmRuntime.Webhook.valid(state.cfg.url) then return end
+	if not state.cfg.kick or not valid(urls[state]) then return end
 
 	local now = state.context.environment.os.clock()
 	if now - state.kickAt < 60 then return end
@@ -24871,7 +24854,7 @@ function FarmRuntime.Webhook.onKick(state, reason)
 end
 
 function FarmRuntime.Webhook.step(state)
-	if not state.cfg.on or not FarmRuntime.Webhook.valid(state.cfg.url) then return end
+	if not state.cfg.on or not valid(urls[state]) then return end
 
 	local environment = state.context.environment
 	local api = environment.getgenv().__pulseFarmAPI
@@ -24891,8 +24874,8 @@ function FarmRuntime.Webhook.controls(state, requestedSection)
 	pcall(function()
 		local native = section:LastSection()
 		if not native or not native.Input then return end
-		native:Input({Text = translation.tr("Webhook URL"), Placeholder = "offline://discord.com/api/webhooks/...", Default = settings.url, Live = true, Callback = function(value)
-			settings.url = tostring(value or ""):gsub("^%s+", ""):gsub("%s+$", "")
+		native:Input({Text = translation.tr("Webhook URL"), Placeholder = "https://discord.com/api/webhooks/...", Default = urls[state] or "", Live = true, NoSave = true, Callback = function(value)
+			urls[state] = tostring(value or ""):gsub("^%s+", ""):gsub("%s+$", "")
 			FarmRuntime.Webhook.save(state)
 		end})
 	end)
@@ -24911,7 +24894,7 @@ function FarmRuntime.Webhook.controls(state, requestedSection)
 	end})
 	section:Button({Text = "Send Test", Callback = function()
 		environment.task.spawn(function()
-			if not FarmRuntime.Webhook.valid(settings.url) then
+			if not valid(urls[state]) then
 				pcall(function() context.window:Notify({Title = translation.tr("Invalid webhook URL"), Kind = "error", Duration = 3}) end)
 				return
 			end
@@ -24930,7 +24913,6 @@ function FarmRuntime.Webhook.install(context)
 	state.onKick = function(reason) FarmRuntime.Webhook.onKick(state, reason) end
 	environment.getgenv().__pulseFarmWebhook = state
 	environment.getgenv().__pulseFarmWebhookUI = function(section) FarmRuntime.Webhook.controls(state, section) end
-	environment.task.spawn(function() FarmRuntime.Webhook.getIcons(state) end)
 	environment.task.spawn(function()
 		while not state.closed and context.isAlive() do
 			environment.task.wait(5)
@@ -24938,7 +24920,8 @@ function FarmRuntime.Webhook.install(context)
 		end
 	end)
 	FarmRuntime.Webhook.controls(state)
-	return state, function() state.closed = true end
+	return state, function() state.closed = true; urls[state] = nil end
+end
 end
 
 function FarmRuntime.controls(context, api)
