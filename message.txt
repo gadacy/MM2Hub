@@ -24802,6 +24802,7 @@ function FarmRuntime.Webhook.embed(state, kind, reason)
 	local fields = {
 		{name = "🎒 Session", value = "**+" .. number(session) .. "**", inline = true},
 		{name = "📈 Per hour", value = "~" .. number(rate * 60), inline = true},
+		{name = "📅 Per day", value = "~" .. number(rate * 1440), inline = true},
 		{name = "🆕 Since last report", value = "+" .. number(math.max(session - (state.lastSess or 0), 0)), inline = true},
 	}
 	if profile.candies ~= nil then table.insert(fields, {name = "🍬 Candies", value = number(profile.candies), inline = true}) end
