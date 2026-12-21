@@ -23658,7 +23658,7 @@ end
 function FarmMotion.underMap(context, state, motion, options)
 	local now, root, velocity, gyro, character = options.time, options.root, options.velocity, options.gyro, options.character
 	local murderer, gun = options.murderer, options.gun
-	local speed = math.clamp(tonumber(context.configuration.farm.speed) or 21, 8, 22)
+	local speed = math.clamp(tonumber(context.configuration.farm.speed) or 21, 8, 30)
 	local coin = motion.coin
 	if gun then coin = gun end
 	if not gun then
@@ -23734,7 +23734,7 @@ end
 function FarmMotion.fast(context, state, motion, options)
 	local now, root, velocity, gyro, character = options.time, options.root, options.velocity, options.gyro, options.character
 	local gun, murderer = options.gun, options.murderer
-	local speed = math.clamp(tonumber(context.configuration.farm.fastSpeed) or 24, 8, 24)
+	local speed = math.clamp(tonumber(context.configuration.farm.fastSpeed) or 24, 8, 30)
 	local coin = motion.coin
 	if coin and coin ~= gun and (not FarmState.validCoin(context, state, coin) or motion.pending[coin]) then
 		if not FarmState.validCoin(context, state, coin) then motion.got += 1 end
@@ -23950,7 +23950,7 @@ function FarmMotion.teleport(context, state, motion, options)
 	end
 	local arrival = now
 	if not isGun and teleport.lastPos and (coin.Position - teleport.lastPos).Magnitude < 1000 then
-		local speed = math.clamp(tonumber(context.configuration.farm.tpSpeed) or 25, 10, 26)
+		local speed = math.clamp(tonumber(context.configuration.farm.tpSpeed) or 25, 10, 30)
 		arrival = math.max(teleport.lastAt, teleport.lastAt + (coin.Position - teleport.lastPos).Magnitude / speed - 0.4 * (motion.tpLat or 0.1))
 	end
 	if not teleport.touching and now < arrival - 0.35 then returnHome("wait"); return end
@@ -24562,24 +24562,24 @@ function FarmRuntime.tick(context, state, motion, runtime, delta)
 		end
 		motion.phase, motion.coin, motion.tp.coin = "full", nil, nil
 		FarmMotion.move(context, root, velocity, gyro, FarmMotion.shootSpot(context, state, motion, root, now), delta,
-			math.clamp(tonumber(context.configuration.farm.speed) or 21, 8, 22))
+			math.clamp(tonumber(context.configuration.farm.speed) or 21, 8, 30))
 		return
 	end
 	if full and not gun and method ~= "Teleport" then
 		motion.phase, motion.coin = "full", nil
 		if shooting or zombieTarget then
 			FarmMotion.move(context, root, velocity, gyro, FarmMotion.shootSpot(context, state, motion, root, now), delta,
-				math.clamp(tonumber(context.configuration.farm.speed) or 21, 8, 22))
+				math.clamp(tonumber(context.configuration.farm.speed) or 21, 8, 30))
 			return
 		end
 		if not motion.hold or (motion.hold - root.Position).Magnitude > 60 then motion.hold = FarmMotion.hideAt(context, state, motion, root, now) end
-		FarmMotion.move(context, root, velocity, gyro, motion.hold, delta, math.clamp(tonumber(context.configuration.farm.speed) or 21, 8, 22))
+		FarmMotion.move(context, root, velocity, gyro, motion.hold, delta, math.clamp(tonumber(context.configuration.farm.speed) or 21, 8, 30))
 		return
 	end
 	if zombieShooting then
 		motion.phase = "zshoot"
 		FarmMotion.move(context, root, velocity, gyro, FarmMotion.shootSpot(context, state, motion, root, now), delta,
-			math.clamp(tonumber(context.configuration.farm.speed) or 21, 8, 22))
+			math.clamp(tonumber(context.configuration.farm.speed) or 21, 8, 30))
 		return
 	end
 	motion.hold, motion.spot = nil, nil
@@ -24949,7 +24949,7 @@ function FarmRuntime.controls(context, api)
 	section:Dropdown({Text = "Farm Method", Options = {{code = "Under Map", label = "Under Map"},
 		{code = "Teleport", label = "Teleport"}, {code = "Fast", label = "Fast"}}, Default = settings.method or "Under Map",
 		Callback = function(value) if value == "Under Map" or value == "Teleport" or value == "Fast" then settings.method = value end end})
-	for _, option in {{"Farm Speed", "speed", 8, 22, 21}, {"Teleport Speed", "tpSpeed", 10, 26, 25}, {"Fast Speed", "fastSpeed", 8, 24, 24}} do
+	for _, option in {{"Farm Speed", "speed", 8, 30, 21}, {"Teleport Speed", "tpSpeed", 10, 30, 25}, {"Fast Speed", "fastSpeed", 8, 30, 24}} do
 		section:Slider({Text = option[1], Min = option[3], Max = option[4], Decimals = 0,
 			Default = math.clamp(tonumber(settings[option[2]]) or option[5], option[3], option[4]),
 			Callback = function(value) settings[option[2]] = value end})
