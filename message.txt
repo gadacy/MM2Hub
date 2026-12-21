@@ -24734,11 +24734,15 @@ end
 
 function FarmRuntime.Webhook.load(context)
 	local environment = context.environment
+	local savedUrl
 	local settings = {on = false, every = 10, kick = false}
 	pcall(function()
-		local path = "PulseHub/mm2_webhook_" .. environment.accountKey() .. ".json"
+		local key = environment.accountKey()
+		if key == "u0" then return end
+		local path = "PulseHub/mm2_webhook_" .. key .. ".json"
 		if not environment.isfile then return end
-		if not environment.isfile(path) then path = "PulseHub/mm2_webhook.json" end
+		local personal = environment.isfile(path)
+		if not personal then path = "PulseHub/mm2_webhook.json" end
 		if not environment.isfile(path) then return end
 		local data = context.http:JSONDecode(environment.readfile(path))
 		if type(data) ~= "table" then return end
@@ -24746,15 +24750,21 @@ function FarmRuntime.Webhook.load(context)
 		settings.on = data.on == true
 		settings.every = math.clamp(tonumber(data.every) or 10, 1, 60)
 		settings.kick = data.kick == true
+		if personal and valid(data.url) then savedUrl = data.url end
 	end)
-	return settings
+	return settings, savedUrl
 end
 
 function FarmRuntime.Webhook.save(state)
 	local environment = state.context.environment
 	pcall(function()
+		local key = environment.accountKey()
+		if key == "u0" then return end
 		if environment.isfolder and environment.makefolder and not environment.isfolder("PulseHub") then environment.makefolder("PulseHub") end
-		environment.writefile("PulseHub/mm2_webhook_" .. environment.accountKey() .. ".json", state.context.http:JSONEncode({on = state.cfg.on, every = state.cfg.every, kick = state.cfg.kick}))
+		environment.writefile("PulseHub/mm2_webhook_" .. key .. ".json", state.context.http:JSONEncode({
+			on = state.cfg.on, every = state.cfg.every, kick = state.cfg.kick,
+			url = valid(urls[state]) and urls[state] or nil,
+		}))
 	end)
 end
 
@@ -24908,7 +24918,9 @@ end
 function FarmRuntime.Webhook.install(context)
 	local environment = context.environment
 	local now = environment.os.clock()
-	local state = {context = context, cfg = FarmRuntime.Webhook.load(context), lastSent = now, lastSess = 0, startAt = now, sent = 0, kickAt = 0}
+	local cfg, savedUrl = FarmRuntime.Webhook.load(context)
+	local state = {context = context, cfg = cfg, lastSent = now, lastSess = 0, startAt = now, sent = 0, kickAt = 0}
+	urls[state] = savedUrl
 	state.send = function(kind, reason) return FarmRuntime.Webhook.send(state, kind, reason) end
 	state.onKick = function(reason) FarmRuntime.Webhook.onKick(state, reason) end
 	environment.getgenv().__pulseFarmWebhook = state
