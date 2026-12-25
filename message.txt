@@ -24750,6 +24750,7 @@ function FarmRuntime.Webhook.load(context)
 		settings.on = data.on == true
 		settings.every = math.clamp(tonumber(data.every) or 10, 1, 60)
 		settings.kick = data.kick == true
+		settings.events = data.events == true
 		if personal and valid(data.url) then savedUrl = data.url end
 	end)
 	return settings, savedUrl
@@ -24762,7 +24763,7 @@ function FarmRuntime.Webhook.save(state)
 		if key == "u0" then return end
 		if environment.isfolder and environment.makefolder and not environment.isfolder("PulseHub") then environment.makefolder("PulseHub") end
 		environment.writefile("PulseHub/mm2_webhook_" .. key .. ".json", state.context.http:JSONEncode({
-			on = state.cfg.on, every = state.cfg.every, kick = state.cfg.kick,
+			on = state.cfg.on, every = state.cfg.every, kick = state.cfg.kick, events = state.cfg.events,
 			url = valid(urls[state]) and urls[state] or nil,
 		}))
 	end)
@@ -24817,6 +24818,15 @@ function FarmRuntime.Webhook.embed(state, kind, reason)
 
 	local title = kind == "test" and "Webhook Connected" or "Auto Farm Report"
 	local color = profile.candies ~= nil and 16753920 or 16104778
+	local farm = context.configuration and context.configuration.farm or {}
+	local mode = farm.method or "Under Map"
+	local speed = mode == "Fast" and (farm.fastSpeed or 24) or mode == "Teleport" and (farm.tpSpeed or 25) or (farm.speed or 21)
+	table.insert(fields, {name = "Mode", value = tostring(mode), inline = true})
+	table.insert(fields, {name = "Speed", value = tostring(speed), inline = true})
+	table.insert(fields, {name = "Per minute", value = string.format("~%.2f", rate), inline = true})
+	if kind == "started" then title = "Farm Started" end
+	if kind == "stopped" then title = "Farm Stopped" end
+	if kind == "full" then title = "Bag Full" end
 	if kind == "kick" then title, color = "Disconnected", 15158332 end
 	return {title = title, color = color, fields = fields, timestamp = environment.DateTime.now():ToIsoDate()}
 end
@@ -24842,11 +24852,11 @@ local function post(state, kind)
 end
 
 function FarmRuntime.Webhook.send(state, kind, reason)
-	if kind ~= "test" and kind ~= "report" and kind ~= "kick" then return false, "kind" end
+	if kind ~= "test" and kind ~= "report" and kind ~= "kick" and kind ~= "started" and kind ~= "stopped" and kind ~= "full" then return false, "kind" end
 	local success, code = post(state, kind)
 	if success then
 		state.sent += 1
-		if kind ~= "kick" then
+		if kind == "report" then
 			local api = state.context.environment.getgenv().__pulseFarmAPI
 			state.lastSess = api and api.getSession and api.getSession() or state.lastSess
 		end
@@ -24870,7 +24880,18 @@ function FarmRuntime.Webhook.step(state)
 	local environment = state.context.environment
 	local api = environment.getgenv().__pulseFarmAPI
 	local now = environment.os.clock()
-	if not (api and api.getEnabled and api.getEnabled()) then state.lastSent = now; return end
+	local active = api and api.getEnabled and api.getEnabled() or false
+	local full = active and api.getStatus and api.getStatus() == "full" or false
+	local event
+	if active ~= (state.wasActive or false) then
+		event = active and "started" or "stopped"
+		state.lastSent = now
+	elseif full and not state.wasFull then
+		event = "full"
+	end
+	state.wasActive, state.wasFull = active, full
+	if event and state.cfg.events then FarmRuntime.Webhook.send(state, event); return end
+	if not active then state.lastSent = now; return end
 	if now - state.lastSent < state.cfg.every * 60 then return end
 
 	state.lastSent = now
@@ -24881,7 +24902,7 @@ function FarmRuntime.Webhook.controls(state, requestedSection)
 	local context, settings = state.context, state.cfg
 	local section, translation, environment = requestedSection or context.section, context.translation, context.environment
 	section:Sub("Webhook")
-	section:Header("Webhook")
+	section:Header("Webhook · A / Pulse")
 	pcall(function()
 		local native = section:LastSection()
 		if not native or not native.Input then return end
@@ -24897,6 +24918,10 @@ function FarmRuntime.Webhook.controls(state, requestedSection)
 	end})
 	section:Slider({Text = "Every", Min = 1, Max = 60, Default = settings.every, Decimals = 0, Suffix = " min", NoSave = true, Callback = function(value)
 		settings.every = math.clamp(tonumber(value) or 10, 1, 60)
+		FarmRuntime.Webhook.save(state)
+	end})
+	section:Toggle({Text = "Start / Stop / Bag Full", Default = settings.events == true, NoSave = true, Callback = function(value)
+		settings.events = value == true
 		FarmRuntime.Webhook.save(state)
 	end})
 	section:Toggle({Text = "Disconnect Alert", Default = settings.kick, NoSave = true, Callback = function(value)
@@ -24933,7 +24958,14 @@ function FarmRuntime.Webhook.install(context)
 		end
 	end)
 	FarmRuntime.Webhook.controls(state)
-	return state, function() state.closed = true; urls[state] = nil end
+	return state, function()
+		state.closed = true
+		urls[state] = nil
+		local globals = environment.getgenv()
+		if globals.__pulseFarmWebhook == state then
+			globals.__pulseFarmWebhook, globals.__pulseFarmWebhookUI = nil, nil
+		end
+	end
 end
 end
 
